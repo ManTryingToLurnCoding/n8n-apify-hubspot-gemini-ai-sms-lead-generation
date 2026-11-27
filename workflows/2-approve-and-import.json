@@ -114,11 +114,11 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ inputs: $json.approved.map(r => ({ idProperty: 'google_place_id', id: r.place_id, properties: { firstname: r.business_name, company: r.business_name, phone: r.phone, website: r.website, address: r.address, city: r.city, sms_draft: r.sms_draft, hs_lead_status: 'NEW', lifecyclestage: 'lead' } })) }) }}"
+        "jsonBody": "={{ JSON.stringify({ inputs: $json.approved.map(r => ({ idProperty: 'google_place_id', id: r.place_id, properties: { firstname: r.business_name, company: r.business_name, phone: '+' + String(r.phone).replace(/\\D/g, ''), website: r.website, address: r.address, city: r.city, sms_draft: r.sms_draft, hs_lead_status: 'NEW', lifecyclestage: 'lead' } })) }) }}"
       },
       "credentials": {
         "httpHeaderAuth": {
-          "id": "",
+          "id": "8qsYpYfniUwkVH6s",
           "name": "HubSpot token (header)"
         }
       },
@@ -173,7 +173,9 @@
           "mode": "name",
           "value": "Leads"
         },
-        "options": {},
+        "options": {
+          "cellFormat": "RAW"
+        },
         "operation": "update",
         "columns": {
           "mappingMode": "autoMapInputData",
@@ -192,17 +194,29 @@
       }
     },
     {
+      "id": "all-done",
+      "name": "All done",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        1760,
+        300
+      ],
+      "parameters": {}
+    },
+    {
       "id": "report",
       "name": "Report",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        660,
+        1980,
         300
       ],
       "parameters": {
-        "jsCode": "// Lowest branch: runs after the updates. Builds the page the approver sees.\nlet rows = [];\ntry { rows = $('Set statuses').all().map(i => i.json) } catch (e) {}\nconst { batch } = $('Pick batch').first().json;\nconst n = s => rows.filter(r => r.status === s).length;\nconst message = `Batch ${batch}: ${n('IMPORTED')} imported to HubSpot, ${n('SKIPPED')} skipped, ${n('FAILED')} failed` +\n  (rows.length ? '' : ' (no pending leads for this batch)');\nconst html = `<!doctype html><meta name=viewport content=\"width=device-width\"><title>Batch approved</title>\n<body style=\"font-family:system-ui;max-width:560px;margin:60px auto;padding:0 20px;line-height:1.5\">\n<h1 style=\"font-size:22px\">Batch ${batch}</h1><p>${message}.</p>\n<p style=\"color:#666\">Statuses are written back to the Leads tab. Failures are listed there with the reason.</p></body>`;\nreturn [{ json: { message, html } }];"
-      }
+        "jsCode": "// Runs after the \"All done\" merge, so after the updates. Builds the page the approver sees.\nlet rows = [];\ntry { rows = $('Set statuses').all().map(i => i.json) } catch (e) {}\nconst { batch } = $('Pick batch').first().json;\nconst n = s => rows.filter(r => r.status === s).length;\nconst message = `Batch ${batch}: ${n('IMPORTED')} imported to HubSpot, ${n('SKIPPED')} skipped, ${n('FAILED')} failed` +\n  (rows.length ? '' : ' (no pending leads for this batch)');\nconst html = `<!doctype html><meta name=viewport content=\"width=device-width\"><title>Batch approved</title>\n<body style=\"font-family:system-ui;max-width:560px;margin:60px auto;padding:0 20px;line-height:1.5\">\n<h1 style=\"font-size:22px\">Batch ${batch}</h1><p>${message}.</p>\n<p style=\"color:#666\">Statuses are written back to the Leads tab. Failures are listed there with the reason.</p></body>`;\nreturn [{ json: { message, html } }];"
+      },
+      "executeOnce": true
     },
     {
       "id": "log-row",
@@ -210,7 +224,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        880,
+        2200,
         300
       ],
       "parameters": {
@@ -223,7 +237,7 @@
       "type": "n8n-nodes-base.googleSheets",
       "typeVersion": 4.5,
       "position": [
-        1100,
+        2420,
         300
       ],
       "parameters": {
@@ -238,7 +252,9 @@
           "mode": "name",
           "value": "Log"
         },
-        "options": {},
+        "options": {
+          "cellFormat": "RAW"
+        },
         "operation": "append",
         "columns": {
           "mappingMode": "autoMapInputData",
@@ -260,7 +276,7 @@
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.1,
       "position": [
-        1320,
+        2640,
         300
       ],
       "parameters": {
@@ -310,6 +326,28 @@
             "type": "main",
             "index": 0
           },
+          {
+            "node": "All done",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Update Leads tab": {
+      "main": [
+        [
+          {
+            "node": "All done",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "All done": {
+      "main": [
+        [
           {
             "node": "Report",
             "type": "main",

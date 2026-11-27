@@ -46,7 +46,9 @@
           "mode": "name",
           "value": "Log"
         },
-        "options": {},
+        "options": {
+          "cellFormat": "RAW"
+        },
         "operation": "append",
         "columns": {
           "mappingMode": "autoMapInputData",

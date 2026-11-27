@@ -186,7 +186,7 @@
         0
       ],
       "parameters": {
-        "jsCode": "// Turns Apify places into lead rows, drops repeats, marks basic rejects.\nconst today = $now.setZone('America/Chicago').toFormat('yyyy-MM-dd');\nconst seen = new Set();\nfor (const n of ['Read existing Leads', 'Read existing Rejected'])\n  for (const r of $(n).all()) {\n    if (r.json.place_id) seen.add(String(r.json.place_id));\n    if (r.json.phone) seen.add(String(r.json.phone));\n  }\nconst settings = $('Build Apify input').all().map(i => i.json);\nconst out = [];\nfor (const { json: p } of $input.all()) {\n  if (!p.placeId) continue;                        // empty Apify response\n  const s = settings.find(x => x.niche.toLowerCase() === String(p.searchString || '').toLowerCase()) || settings[0];\n  const d = String(p.phoneUnformatted || p.phone || '').replace(/\\D/g, '');\n  const phone = d.length === 11 && d[0] === '1' ? '+' + d : d.length === 10 ? '+1' + d : '';\n  if (seen.has(p.placeId) || (phone && seen.has(phone))) continue;   // duplicate: skipped, counted in summary\n  seen.add(p.placeId); if (phone) seen.add(phone);\n  out.push({ json: {\n    batch_date: today, place_id: p.placeId, business_name: p.title || '', category: p.categoryName || '',\n    phone, website: p.website || '', address: p.address || '', city: p.city || s.city, rating: p.totalScore ?? '',\n    reviews: p.reviewsCount ?? 0, sender_name: s.sender_name, agency_name: s.agency_name, offer: s.offer,\n    reject_reason: p.permanentlyClosed || p.temporarilyClosed ? 'closed' : !phone ? 'no US phone' : '' } });\n}\nreturn out;"
+        "jsCode": "// Turns Apify places into lead rows, drops repeats, marks basic rejects.\nconst today = $now.setZone('America/Chicago').toFormat('yyyy-MM-dd');\nconst seen = new Set();\nfor (const n of ['Read existing Leads', 'Read existing Rejected'])\n  for (const r of $(n).all()) {\n    if (r.json.place_id) seen.add(String(r.json.place_id));\n    if (r.json.phone) seen.add(String(r.json.phone).replace(/\\D/g, ''));\n  }\nconst settings = $('Build Apify input').all().map(i => i.json);\nconst out = [];\nfor (const { json: p } of $input.all()) {\n  if (!p.placeId) continue;                        // empty Apify response\n  const s = settings.find(x => x.niche.toLowerCase() === String(p.searchString || '').toLowerCase()) || settings[0];\n  const d = String(p.phoneUnformatted || p.phone || '').replace(/\\D/g, '');\n  const phone = d.length === 11 && d[0] === '1' ? '+' + d : d.length === 10 ? '+1' + d : '';\n  if (seen.has(p.placeId) || (phone && seen.has(phone.slice(1)))) continue;   // duplicate: skipped, counted in summary\n  seen.add(p.placeId); if (phone) seen.add(phone.slice(1));\n  out.push({ json: {\n    batch_date: today, place_id: p.placeId, business_name: p.title || '', category: p.categoryName || '',\n    phone, website: p.website || '', address: p.address || '', city: p.city || s.city, rating: p.totalScore ?? '',\n    reviews: p.reviewsCount ?? 0, sender_name: s.sender_name, agency_name: s.agency_name, offer: s.offer,\n    reject_reason: p.permanentlyClosed || p.temporarilyClosed ? 'closed' : !phone ? 'no US phone' : '' } });\n}\nreturn out;"
       }
     },
     {
@@ -387,7 +387,9 @@
           "mode": "name",
           "value": "Leads"
         },
-        "options": {},
+        "options": {
+          "cellFormat": "RAW"
+        },
         "operation": "append",
         "columns": {
           "mappingMode": "autoMapInputData",
@@ -448,7 +450,9 @@
           "mode": "name",
           "value": "Rejected"
         },
-        "options": {},
+        "options": {
+          "cellFormat": "RAW"
+        },
         "operation": "append",
         "columns": {
           "mappingMode": "autoMapInputData",
@@ -525,7 +529,9 @@
           "mode": "name",
           "value": "Log"
         },
-        "options": {},
+        "options": {
+          "cellFormat": "RAW"
+        },
         "operation": "append",
         "columns": {
           "mappingMode": "autoMapInputData",

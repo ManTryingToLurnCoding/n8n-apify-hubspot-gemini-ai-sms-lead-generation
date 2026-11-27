@@ -15,7 +15,7 @@ CRED = {
     "apify": {"httpHeaderAuth": {"id": "n26dwgkb0FqB8ytD", "name": "Apify token (header)"}},
     "numverify": {"httpQueryAuth": {"id": "IXKFULJcMMNTzHue", "name": "Numverify key (query)"}},
     "gemini": {"httpHeaderAuth": {"id": "ITkPIqJ4n0XJOuz0", "name": "Gemini key (header)"}},
-    "hubspot": {"httpHeaderAuth": {"id": "", "name": "HubSpot token (header)"}},  # filled by --hubspot-cred <id>
+    "hubspot": {"httpHeaderAuth": {"id": "8qsYpYfniUwkVH6s", "name": "HubSpot token (header)"}},
 }
 APPROVE_URL = N8N + "/webhook/leadgen-approve"
 APIFY_URL = ("https://api.apify.com/v2/acts/compass~crawler-google-places/run-sync-get-dataset-items"
@@ -51,6 +51,7 @@ def sheet(name, pos, tab, op="read", match=None, **extra):
     if op != "read":
         p["operation"] = op
         p["columns"] = {"mappingMode": "autoMapInputData", "value": {}, "matchingColumns": match or [], "schema": []}
+        p["options"] = {"cellFormat": "RAW"}  # keeps "+1..." as text
     return node(name, "n8n-nodes-base.googleSheets", pos, p, 4.5, credentials=CRED["sheets"], **extra)
 
 
@@ -127,7 +128,7 @@ const seen = new Set();
 for (const n of ['Read existing Leads', 'Read existing Rejected'])
   for (const r of $(n).all()) {
     if (r.json.place_id) seen.add(String(r.json.place_id));
-    if (r.json.phone) seen.add(String(r.json.phone));
+    if (r.json.phone) seen.add(String(r.json.phone).replace(/\D/g, ''));
   }
 const settings = $('Build Apify input').all().map(i => i.json);
 const out = [];
@@ -136,8 +137,8 @@ for (const { json: p } of $input.all()) {
   const s = settings.find(x => x.niche.toLowerCase() === String(p.searchString || '').toLowerCase()) || settings[0];
   const d = String(p.phoneUnformatted || p.phone || '').replace(/\D/g, '');
   const phone = d.length === 11 && d[0] === '1' ? '+' + d : d.length === 10 ? '+1' + d : '';
-  if (seen.has(p.placeId) || (phone && seen.has(phone))) continue;   // duplicate: skipped, counted in summary
-  seen.add(p.placeId); if (phone) seen.add(phone);
+  if (seen.has(p.placeId) || (phone && seen.has(phone.slice(1)))) continue;   // duplicate: skipped, counted in summary
+  seen.add(p.placeId); if (phone) seen.add(phone.slice(1));
   out.push({ json: {
     batch_date: today, place_id: p.placeId, business_name: p.title || '', category: p.categoryName || '',
     phone, website: p.website || '', address: p.address || '', city: p.city || s.city, rating: p.totalScore ?? '',
@@ -270,7 +271,7 @@ return [{ json: { batch, rows, approved, count: approved.length } }];
 """
 
 HUBSPOT_BODY = ("={{ JSON.stringify({ inputs: $json.approved.map(r => ({ idProperty: 'google_place_id', id: r.place_id, "
-                "properties: { firstname: r.business_name, company: r.business_name, phone: r.phone, website: r.website, "
+                "properties: { firstname: r.business_name, company: r.business_name, phone: '+' + String(r.phone).replace(/\\D/g, ''), website: r.website, "
                 "address: r.address, city: r.city, sms_draft: r.sms_draft, hs_lead_status: 'NEW', "
                 "lifecyclestage: 'lead' } })) }) }}")
 
@@ -292,7 +293,7 @@ return out;
 """
 
 REPORT_JS = r"""
-// Lowest branch: runs after the updates. Builds the page the approver sees.
+// Runs after the "All done" merge, so after the updates. Builds the page the approver sees.
 let rows = [];
 try { rows = $('Set statuses').all().map(i => i.json) } catch (e) {}
 const { batch } = $('Pick batch').first().json;
@@ -322,17 +323,19 @@ wf2 = {
         node("Wait for both paths", "n8n-nodes-base.merge", [1100, 0], {}, 3),
         code("Set statuses", [1320, 0], STATUS_JS, executeOnce=True),
         sheet("Update Leads tab", [1540, 0], "Leads", op="update", match=["place_id"]),
-        code("Report", [660, 300], REPORT_JS),
-        code("Log row", [880, 300], LOG_ROW_JS),
-        sheet("Write to Log", [1100, 300], "Log", op="append"),
-        node("Show result page", "n8n-nodes-base.respondToWebhook", [1320, 300], {
+        node("All done", "n8n-nodes-base.merge", [1760, 300], {}, 3),
+        code("Report", [1980, 300], REPORT_JS, executeOnce=True),
+        code("Log row", [2200, 300], LOG_ROW_JS),
+        sheet("Write to Log", [2420, 300], "Log", op="append"),
+        node("Show result page", "n8n-nodes-base.respondToWebhook", [2640, 300], {
             "respondWith": "text", "responseBody": "={{ $('Report').first().json.html }}",
             "options": {"responseHeaders": {"entries": [{"name": "Content-Type", "value": "text/html; charset=utf-8"}]}}},
             1.1),
     ],
     "connections": connect(
         ("Approve link", "Read Leads"), ("Read Leads", "Pick batch"),
-        ("Pick batch", "Anything approved?"), ("Pick batch", "Report"),  # Report is the lower branch: runs last
+        ("Pick batch", "Anything approved?"), ("Pick batch", "All done", 0, 1), ("Update Leads tab", "All done", 0, 0),  # Merge waits: report runs last
+        ("All done", "Report"),
         ("Anything approved?", "HubSpot: upsert contacts", 0, 0), ("Anything approved?", "Wait for both paths", 1, 1),
         ("HubSpot: upsert contacts", "Wait for both paths", 0, 0),
         ("Wait for both paths", "Set statuses"), ("Set statuses", "Update Leads tab"),
