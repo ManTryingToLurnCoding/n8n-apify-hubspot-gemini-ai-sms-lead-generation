@@ -1,3 +1,4 @@
 .env
 *.json.key
 *service-account*.json
+tests/_helpers.js

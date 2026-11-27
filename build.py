@@ -165,22 +165,98 @@ return $input.all().map((r, i) => {
 });
 """
 
-CHECK_SMS_JS = r"""
-// Validates the AI text; falls back to a safe template so no lead is lost.
-const leads = $('Mobile?').all(0);
+# Shared by the draft / AI check / rewrite code nodes.
+SMS_HELPERS = r"""
 const OPT_OUT = ' Reply STOP to opt out.';
+const textOf = j => { const c = j.candidates?.[0] || {};
+  return { t: (c.content?.parts || []).map(p => p.text).join('').trim().replace(/^"|"$/g, ''), done: c.finishReason === 'STOP' }; };
+const usable = d => !!d.t && d.done && d.t.length <= 280 && !/https?:|\[|\{/.test(d.t);
+const fallback = l => `Hi, ${l.sender_name} from ${l.agency_name} here. We help ${l.category || 'local'} businesses in ${l.city} get ${l.offer}. Open to a quick chat?`;
+const facts = l => `business name: ${l.business_name}; category: ${l.category}; city: ${l.city}; rating: ${l.rating || 'unknown'}; ` +
+  `Google reviews: ${l.reviews}; sender: ${l.sender_name} at ${l.agency_name}; offer: ${l.offer}`;
+const JUDGE_RULES = 'You fact-check cold SMS drafts before a human approves them. Answer fail if the SMS does any of these: ' +
+  '(1) greets or names any person other than the sender. FACTS never contain the owner\'s name, so a first name is invented ' +
+  'even when it appears inside the business name (e.g. "Hi Juan" for "Juan & Only Plumber"). ' +
+  '(2) states a number, rating, review count, place or claim that is not in FACTS, or rounds one up (e.g. "over 500" when FACTS say 214). ' +
+  '(3) is unfinished, garbled or has placeholders. (4) is pushy, misleading or has links. ' +
+  'Using the business name itself is fine. Otherwise answer pass. Reply only JSON: {"verdict":"pass"|"fail","reason":"one short sentence"}';
+const judgeRequest = (l, sms) => ({ systemInstruction: { parts: [{ text: JUDGE_RULES }] },
+  contents: [{ parts: [{ text: 'FACTS: ' + facts(l) + '\nSMS: ' + sms }] }],
+  generationConfig: { responseMimeType: 'application/json', temperature: 0, maxOutputTokens: 1024, thinkingConfig: { thinkingLevel: 'low' } } });
+const verdictOf = j => {
+  if (j.error) return { verdict: 'error', reason: String(j.error.message || j.error).slice(0, 150) };
+  try { const v = JSON.parse(textOf(j).t); return { verdict: v.verdict === 'pass' ? 'pass' : 'fail', reason: v.reason || '' }; }
+  catch (e) { return { verdict: 'error', reason: 'unreadable answer' }; }
+};
+"""
+
+CHECK_DRAFT_JS = SMS_HELPERS + r"""
+// Basic checks on the AI text (complete, short, no links). Unusable -> safe standard message.
+const leads = $('Mobile?').all(0);
 return $input.all().map((r, i) => {
-  const l = leads[i].json;
-  const c = r.json.candidates?.[0] || {};
-  let sms = (c.content?.parts || []).map(p => p.text).join('').trim().replace(/^"|"$/g, '');
-  const ok = sms && c.finishReason === 'STOP' && sms.length <= 280 && !/https?:|\[|\{/.test(sms);
-  if (!ok) sms = `Hi, ${l.sender_name} from ${l.agency_name} here. We help ${l.category || 'local'} businesses in ${l.city} get ${l.offer}. Open to a quick chat?`;
-  return { json: {
-    batch_date: l.batch_date, status: 'PENDING', approve: true, place_id: l.place_id, business_name: l.business_name,
-    category: l.category, phone: l.phone, line_type: l.line_type, website: l.website, address: l.address,
-    city: l.city, rating: l.rating, sms_draft: sms + OPT_OUT, hubspot_id: '' } };
+  const l = { ...leads[i].json }, d = textOf(r.json);
+  l.ai_ok = usable(d);
+  l.sms_body = l.ai_ok ? d.t : fallback(l);
+  l.check_note = l.ai_ok ? '' : 'AI draft unusable (cut off, too long or had a link); standard message used';
+  l.judge_request = judgeRequest(l, l.sms_body + OPT_OUT);
+  return { json: l };
 });
 """
+
+READ_VERDICT_JS = SMS_HELPERS + r"""
+// First AI check. Fail -> one rewrite with the reason. Check down -> keep the draft, flag it for the human.
+const drafts = $('Check draft').all();
+return $input.all().map((r, i) => {
+  const l = { ...drafts[i].json }, v = verdictOf(r.json);
+  l.rewrite_reason = '';
+  if (v.verdict === 'fail' && l.ai_ok) {
+    l.rewrite_reason = v.reason;
+    l.rewrite_request = { contents: [{ parts: [{ text: l.prompt +
+      `\n\nA fact-checker rejected your previous draft: "${l.sms_body}". Reason: ${v.reason} ` +
+      'Write a corrected SMS that uses only the facts given. Do not greet anyone by a first name. Return only the SMS text.' }] }],
+      generationConfig: { temperature: 0.7, maxOutputTokens: 1024, thinkingConfig: { thinkingLevel: 'minimal' } } };
+  } else {
+    l.check_note = l.check_note || (v.verdict === 'pass' ? 'AI check passed'
+      : v.verdict === 'error' ? `AI check could not run (${v.reason}); review manually` : `AI check: ${v.reason}; review manually`);
+  }
+  return { json: l };
+});
+"""
+
+CHECK_REWRITE_JS = SMS_HELPERS + r"""
+// Basic checks on the rewrite, then prepare the second AI check.
+const prev = $('Passed AI check?').all(1);
+return $input.all().map((r, i) => {
+  const l = { ...prev[i].json }, d = textOf(r.json);
+  l.ai_ok = usable(d);
+  l.sms_body = l.ai_ok ? d.t : fallback(l);
+  l.judge_request = judgeRequest(l, l.sms_body + OPT_OUT);
+  return { json: l };
+});
+"""
+
+READ_SECOND_VERDICT_JS = SMS_HELPERS + r"""
+// Second and last AI check. Still failing -> safe standard message. No more retries.
+const drafts = $('Check rewrite').all();
+return $input.all().map((r, i) => {
+  const l = { ...drafts[i].json }, v = verdictOf(r.json);
+  if (!l.ai_ok) l.check_note = `First draft failed AI check (${l.rewrite_reason}); rewrite unusable; standard message used`;
+  else if (v.verdict === 'pass') l.check_note = `Rewritten after AI check (${l.rewrite_reason})`;
+  else if (v.verdict === 'error') l.check_note = `Rewritten after AI check (${l.rewrite_reason}); second check could not run; review manually`;
+  else { l.sms_body = fallback(l); l.check_note = `AI drafts failed the check twice (${v.reason}); standard message used`; }
+  return { json: l };
+});
+"""
+
+LEADS_ROW_JS = SMS_HELPERS + r"""
+// Exactly the Leads tab columns.
+return $input.all().map(({ json: l }) => ({ json: {
+  batch_date: l.batch_date, status: 'PENDING', approve: true, place_id: l.place_id, business_name: l.business_name,
+  category: l.category, phone: l.phone, line_type: l.line_type, website: l.website, address: l.address,
+  city: l.city, rating: l.rating, sms_draft: l.sms_body + OPT_OUT, hubspot_id: '', check_note: l.check_note } }));
+"""
+
+JUDGE_BODY = "={{ JSON.stringify($json.judge_request) }}"
 
 SUMMARY_JS = r"""
 // Runs last (after the "All done" merge). Counts what happened and writes the approval link.
@@ -189,14 +265,18 @@ const rows = n => { try { return $(n).all().map(i => i.json).filter(j => j.place
 const scraped = count('Apify: scrape Google Maps', i => i.json.placeId);
 const kept = count('Normalize & screen');
 const rejected = rows('Format rejected');
-const ready = count('Check SMS');
+const ready = count('Build Leads row');
+const notes = rows('Build Leads row').map(r => r.check_note);
+const rewritten = notes.filter(n => n.startsWith('Rewritten')).length;
+const standard = notes.filter(n => n.includes('standard message')).length;
+const manual = notes.filter(n => n.includes('review manually')).length;
 const reasons = {};
 for (const r of rejected) reasons[r.reason] = (reasons[r.reason] || 0) + 1;
 const batch = $now.setZone('America/Chicago').toFormat('yyyy-MM-dd');
 const why = Object.entries(reasons).map(([k, v]) => `${v} ${k}`).join(', ') || 'none';
 return [{ json: { message:
   `Batch ${batch}: scraped ${scraped}, skipped ${scraped - kept} duplicates, rejected ${rejected.length} (${why}), ` +
-  `${ready} ready for approval. Review the Leads tab, untick any you don't want, then approve: ${'""" + APPROVE_URL + r"""'}?batch=${batch}` } }];
+  `${ready} ready for approval (AI check: ${rewritten} rewritten, ${standard} standard message, ${manual} to review by hand). Review the Leads tab, untick any you don't want, then approve: ${'""" + APPROVE_URL + r"""'}?batch=${batch}` } }];
 """
 
 wf1 = {
@@ -229,8 +309,22 @@ return $('Read Settings').all().map(i => i.json)
              body="={{ JSON.stringify({ contents: [{ parts: [{ text: $json.prompt }] }], generationConfig: "
                   "{ temperature: 0.8, maxOutputTokens: 1024, thinkingConfig: { thinkingLevel: 'minimal' } } }) }}",
              batch_ms=7000, waitBetweenTries=15000, timeout_ms=60000),  # free tier: about 10 requests per minute
-        code("Check SMS", [2660, -200], CHECK_SMS_JS),
-        sheet("Append to Leads", [2880, -200], "Leads", op="append"),
+        code("Check draft", [2660, -200], CHECK_DRAFT_JS),
+        # AI judge: fact-checks the draft against the scraped data. onError keeps the lead if Gemini is down.
+        http("Gemini: AI check", [2880, -200], "gemini", GEMINI_URL, "POST", body=JUDGE_BODY,
+             batch_ms=7000, waitBetweenTries=15000, timeout_ms=60000, onError="continueRegularOutput"),
+        code("Read AI verdict", [3100, -200], READ_VERDICT_JS),
+        is_empty_if("Passed AI check?", [3320, -200], "rewrite_reason"),
+        http("Gemini: rewrite SMS", [3540, -100], "gemini", GEMINI_URL, "POST",
+             body="={{ JSON.stringify($json.rewrite_request) }}",
+             batch_ms=7000, waitBetweenTries=15000, timeout_ms=60000),
+        code("Check rewrite", [3760, -100], CHECK_REWRITE_JS),
+        http("Gemini: AI check again", [3980, -100], "gemini", GEMINI_URL, "POST", body=JUDGE_BODY,
+             batch_ms=7000, waitBetweenTries=15000, timeout_ms=60000, onError="continueRegularOutput"),
+        code("Read second verdict", [4200, -100], READ_SECOND_VERDICT_JS),
+        node("Drafts ready", "n8n-nodes-base.merge", [4420, -200], {}, 3),
+        code("Build Leads row", [4640, -200], LEADS_ROW_JS),
+        sheet("Append to Leads", [4860, -200], "Leads", op="append"),
         node("Collect rejected", "n8n-nodes-base.merge", [2440, 100], {}, 3),
         code("Format rejected", [2660, 100], """
 return $input.all().filter(i => i.json.place_id).map(({ json: l }) => ({ json: {
@@ -255,7 +349,12 @@ return $input.all().filter(i => i.json.place_id).map(({ json: l }) => ({ json: {
         ("Passed basic checks?", "Numverify: line type", 0, 0), ("Passed basic checks?", "Collect rejected", 1, 1),
         ("Numverify: line type", "Apply line type"), ("Apply line type", "Mobile?"),
         ("Mobile?", "Gemini: write SMS", 0, 0), ("Mobile?", "Collect rejected", 1, 0),
-        ("Gemini: write SMS", "Check SMS"), ("Check SMS", "Append to Leads"),
+        ("Gemini: write SMS", "Check draft"), ("Check draft", "Gemini: AI check"),
+        ("Gemini: AI check", "Read AI verdict"), ("Read AI verdict", "Passed AI check?"),
+        ("Passed AI check?", "Drafts ready", 0, 0), ("Passed AI check?", "Gemini: rewrite SMS", 1, 0),
+        ("Gemini: rewrite SMS", "Check rewrite"), ("Check rewrite", "Gemini: AI check again"),
+        ("Gemini: AI check again", "Read second verdict"), ("Read second verdict", "Drafts ready", 0, 1),
+        ("Drafts ready", "Build Leads row"), ("Build Leads row", "Append to Leads"),
         ("Collect rejected", "Format rejected"), ("Format rejected", "Append to Rejected"),
         ("Summary", "Log row"), ("Log row", "Write summary to Log"),
     ),
@@ -376,6 +475,9 @@ if __name__ == "__main__":
     files = [("3-error-handler", wf3), ("1-source-and-prepare", wf1), ("2-approve-and-import", wf2)]
     for fname, wf in files:
         (out / f"{fname}.json").write_text(json.dumps(wf, indent=2), encoding="utf-8")
+    # same helpers the workflow runs, for tests/judge_check.js
+    (ROOT / "tests" / "_helpers.js").write_text(
+        SMS_HELPERS + "\nmodule.exports = { judgeRequest, verdictOf, usable, textOf, fallback, OPT_OUT };", encoding="utf-8")
     if "--no-deploy" in args:
         sys.exit()
     base = {"executionOrder": "v1", "timezone": "America/Chicago", "saveExecutionProgress": True}

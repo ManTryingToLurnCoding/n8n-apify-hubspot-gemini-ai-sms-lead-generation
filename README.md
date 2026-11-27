@@ -14,6 +14,10 @@ Settings tab (niche, city, state, how many)
        Apify Google Maps scraper → normalise → drop duplicates
        → reject closed / no US phone → Numverify line type → reject landlines
        → Gemini writes the SMS → check it (complete, short, no links; else safe template)
+       → AI check: a second Gemini call fact-checks the SMS against the scraped data
+         (no invented names, no rounded-up numbers, not broken or pushy)
+         fail → one rewrite with the reason → checked again → still failing: safe template
+         every lead gets a check_note the morning reviewer can read
        → Leads tab (PENDING, approve = TRUE)  +  Rejected tab (with reason)
        → summary + approval link in the Log tab
   └─ Human: untick any lead in the Leads tab, then open the approval link
@@ -34,6 +38,9 @@ Settings tab (niche, city, state, how many)
 | Same search, 8 | 5 duplicates skipped, 3 landlines rejected |
 | + Phoenix house cleaning, 5 | 2 SMS drafted |
 | Approve with 1 unticked | 1 imported to HubSpot, 1 skipped |
+| AI check, normal run (Phoenix) | 2 drafts passed first time |
+| AI check, writer forced to guess names | "Hi Luxe…" rejected, rewritten without the name, passed |
+| `tests/judge_check.js` | judge fails a guessed first name and a rounded-up review count, passes a clean draft |
 | Forced failures | Numverify rate limit and a retired Gemini model both logged by the error handler |
 
 ## Files
@@ -46,6 +53,7 @@ Settings tab (niche, city, state, how many)
 1. n8n running on `localhost:5678`, with credentials: Google service account (Sheets), Apify, Numverify, Gemini, HubSpot.
 2. `.env` with `N8N_API` (n8n API key). Service keys live only inside n8n.
 3. `python build.py` (re-run after any change).
+4. Optional judge test: `GEMINI_API=... node tests/judge_check.js` (3 real Gemini calls).
 
 ## Known limits (demo)
 
