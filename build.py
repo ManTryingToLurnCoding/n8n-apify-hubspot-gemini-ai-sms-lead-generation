@@ -325,17 +325,17 @@ return $('Read Settings').all().map(i => i.json)
         node("Drafts ready", "n8n-nodes-base.merge", [4420, -200], {}, 3),
         code("Build Leads row", [4640, -200], LEADS_ROW_JS),
         sheet("Append to Leads", [4860, -200], "Leads", op="append"),
-        node("Collect rejected", "n8n-nodes-base.merge", [2440, 100], {}, 3),
-        code("Format rejected", [2660, 100], """
+        node("Collect rejected", "n8n-nodes-base.merge", [2440, 220], {}, 3),
+        code("Format rejected", [2660, 220], """
 return $input.all().filter(i => i.json.place_id).map(({ json: l }) => ({ json: {
   batch_date: l.batch_date, reason: l.reject_reason, place_id: l.place_id,
   business_name: l.business_name, phone: l.phone, city: l.city } }));
 """),
-        sheet("Append to Rejected", [2880, 100], "Rejected", op="append"),
-        node("All done", "n8n-nodes-base.merge", [3100, 400], {"numberInputs": 3}, 3),
-        code("Summary", [3320, 400], SUMMARY_JS, executeOnce=True),
-        code("Log row", [3540, 400], LOG_ROW_JS),
-        sheet("Write summary to Log", [3760, 400], "Log", op="append"),
+        sheet("Append to Rejected", [2880, 220], "Rejected", op="append"),
+        node("All done", "n8n-nodes-base.merge", [3100, 540], {"numberInputs": 3}, 3),
+        code("Summary", [3320, 540], SUMMARY_JS, executeOnce=True),
+        code("Log row", [3540, 540], LOG_ROW_JS),
+        sheet("Write summary to Log", [3760, 540], "Log", op="append"),
     ],
     "connections": connect(
         ("Every day 02:00", "Read Settings"), ("Run now (webhook)", "Read Settings"),
@@ -441,6 +441,61 @@ wf2 = {
         ("Report", "Log row"), ("Log row", "Write to Log"), ("Write to Log", "Show result page"),
     ),
 }
+
+
+# ---------- sticky notes (plain-language labels on the canvas) ----------
+def sticky(name, x, y, w, h, text, color=1):
+    return node(name, "n8n-nodes-base.stickyNote", [x, y], {"content": text, "width": w, "height": h, "color": color})
+
+
+wf1["nodes"] += [
+    sticky("Note: start", -60, -160, 880, 500,
+           "## 1. Start and read the Sheet\nRuns every night at 02:00, or right away from the **Run now** link.\n"
+           "Reads the Settings tab (niche, city, how many leads) and the leads and rejects already saved, "
+           "so the same business is never processed twice.", 7),
+    sticky("Note: find", 860, -160, 840, 300,
+           "## 2. Find businesses\nSearches Google Maps through Apify for each active Settings row (spend capped at $0.50 a run). "
+           "Cleans the data, skips businesses seen before, and sets aside closed ones and ones with no US phone.", 5),
+    sticky("Note: mobile", 1740, -260, 620, 300,
+           "## 3. Can it receive a text?\nNumverify checks each number. Only mobiles continue. "
+           "Landlines go to the Rejected tab with the reason.", 5),
+    sticky("Note: write", 2400, -360, 400, 300,
+           "## 4. AI writes the SMS\nGemini writes a short, personal text from the business's own details. "
+           "Broken or too-long text gets a safe standard message.", 6),
+    sticky("Note: check", 2840, -360, 1500, 400,
+           "## 5. AI fact-check\nA second Gemini call checks the text against the real data: no invented names, "
+           "no wrong or rounded-up numbers, not pushy, no links.\n"
+           "**Fails?** One rewrite using the reason, then checked again. Still failing: safe standard message. "
+           "If the check can't run, the text is kept and flagged for the human.", 6),
+    sticky("Note: save", 4380, -360, 620, 300,
+           "## 6. Save for morning approval\nEach lead goes to the Leads tab as PENDING, ticked, "
+           "with a check_note explaining what the AI check did.", 4),
+    sticky("Note: rejected", 2400, 60, 620, 300,
+           "## Rejected leads\nClosed, no US phone, invalid or landline numbers are written to the Rejected tab "
+           "with the reason. This is normal, not an error.", 3),
+    sticky("Note: report", 3060, 380, 840, 300,
+           "## 7. Nightly report\nWaits until everything above is finished, counts what happened, "
+           "and writes the summary plus the approval link to the Log tab.", 4),
+]
+
+wf2["nodes"] += [
+    sticky("Note: link", -40, -60, 620, 300,
+           "## 1. Approval link clicked\nReads the Leads tab and picks this batch's PENDING leads. "
+           "Ticked ones get imported; unticked ones get skipped.", 7),
+    sticky("Note: import", 620, -260, 1060, 400,
+           "## 2. Import into HubSpot\nOne call adds or updates all approved leads, keyed on the Google place ID, "
+           "so a business never becomes two contacts. Each Sheet row is then marked IMPORTED (with the HubSpot ID), "
+           "SKIPPED or FAILED (with the reason).", 5),
+    sticky("Note: result", 1720, 140, 1060, 300,
+           "## 3. Result page\nWaits for the import to finish, then shows the approver a short page "
+           "(imported / skipped / failed) and writes the same line to the Log tab.", 4),
+]
+
+wf3["nodes"] += [
+    sticky("Note: errors", -40, -160, 620, 300,
+           "## Error handler\nRuns whenever workflow 1 or 2 crashes (for example a service is down or a key stopped working). "
+           "Writes which workflow, which step and the error message to the Log tab.", 3),
+]
 
 
 # ---------- deploy ----------

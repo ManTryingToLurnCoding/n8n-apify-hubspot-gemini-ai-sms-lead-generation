@@ -623,7 +623,7 @@
       "typeVersion": 3,
       "position": [
         2440,
-        100
+        220
       ],
       "parameters": {}
     },
@@ -634,7 +634,7 @@
       "typeVersion": 2,
       "position": [
         2660,
-        100
+        220
       ],
       "parameters": {
         "jsCode": "return $input.all().filter(i => i.json.place_id).map(({ json: l }) => ({ json: {\n  batch_date: l.batch_date, reason: l.reject_reason, place_id: l.place_id,\n  business_name: l.business_name, phone: l.phone, city: l.city } }));"
@@ -647,7 +647,7 @@
       "typeVersion": 4.5,
       "position": [
         2880,
-        100
+        220
       ],
       "parameters": {
         "authentication": "serviceAccount",
@@ -686,7 +686,7 @@
       "typeVersion": 3,
       "position": [
         3100,
-        400
+        540
       ],
       "parameters": {
         "numberInputs": 3
@@ -699,7 +699,7 @@
       "typeVersion": 2,
       "position": [
         3320,
-        400
+        540
       ],
       "parameters": {
         "jsCode": "// Runs last (after the \"All done\" merge). Counts what happened and writes the approval link.\nconst count = (n, f = i => i.json.place_id) => { try { return $(n).all().filter(f).length } catch (e) { return 0 } };\nconst rows = n => { try { return $(n).all().map(i => i.json).filter(j => j.place_id) } catch (e) { return [] } };\nconst scraped = count('Apify: scrape Google Maps', i => i.json.placeId);\nconst kept = count('Normalize & screen');\nconst rejected = rows('Format rejected');\nconst ready = count('Build Leads row');\nconst notes = rows('Build Leads row').map(r => r.check_note);\nconst rewritten = notes.filter(n => n.startsWith('Rewritten')).length;\nconst standard = notes.filter(n => n.includes('standard message')).length;\nconst manual = notes.filter(n => n.includes('review manually')).length;\nconst reasons = {};\nfor (const r of rejected) reasons[r.reason] = (reasons[r.reason] || 0) + 1;\nconst batch = $now.setZone('America/Chicago').toFormat('yyyy-MM-dd');\nconst why = Object.entries(reasons).map(([k, v]) => `${v} ${k}`).join(', ') || 'none';\nreturn [{ json: { message:\n  `Batch ${batch}: scraped ${scraped}, skipped ${scraped - kept} duplicates, rejected ${rejected.length} (${why}), ` +\n  `${ready} ready for approval (AI check: ${rewritten} rewritten, ${standard} standard message, ${manual} to review by hand). Review the Leads tab, untick any you don't want, then approve: ${'http://localhost:5678/webhook/leadgen-approve'}?batch=${batch}` } }];"
@@ -713,7 +713,7 @@
       "typeVersion": 2,
       "position": [
         3540,
-        400
+        540
       ],
       "parameters": {
         "jsCode": "return [{ json: {\n  timestamp: $now.toISO(), workflow: $workflow.name, level: 'INFO', message: $json.message,\n  execution_url: 'http://localhost:5678/workflow/' + $workflow.id + '/executions/' + $execution.id } }];"
@@ -726,7 +726,7 @@
       "typeVersion": 4.5,
       "position": [
         3760,
-        400
+        540
       ],
       "parameters": {
         "authentication": "serviceAccount",
@@ -756,6 +756,134 @@
           "id": "CS7GSyH9Ut1hnIkH",
           "name": "Google Sheets (service account n8n-sheets)"
         }
+      }
+    },
+    {
+      "id": "note--start",
+      "name": "Note: start",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        -160
+      ],
+      "parameters": {
+        "content": "## 1. Start and read the Sheet\nRuns every night at 02:00, or right away from the **Run now** link.\nReads the Settings tab (niche, city, how many leads) and the leads and rejects already saved, so the same business is never processed twice.",
+        "width": 880,
+        "height": 500,
+        "color": 7
+      }
+    },
+    {
+      "id": "note--find",
+      "name": "Note: find",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        860,
+        -160
+      ],
+      "parameters": {
+        "content": "## 2. Find businesses\nSearches Google Maps through Apify for each active Settings row (spend capped at $0.50 a run). Cleans the data, skips businesses seen before, and sets aside closed ones and ones with no US phone.",
+        "width": 840,
+        "height": 300,
+        "color": 5
+      }
+    },
+    {
+      "id": "note--mobile",
+      "name": "Note: mobile",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1740,
+        -260
+      ],
+      "parameters": {
+        "content": "## 3. Can it receive a text?\nNumverify checks each number. Only mobiles continue. Landlines go to the Rejected tab with the reason.",
+        "width": 620,
+        "height": 300,
+        "color": 5
+      }
+    },
+    {
+      "id": "note--write",
+      "name": "Note: write",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2400,
+        -360
+      ],
+      "parameters": {
+        "content": "## 4. AI writes the SMS\nGemini writes a short, personal text from the business's own details. Broken or too-long text gets a safe standard message.",
+        "width": 400,
+        "height": 300,
+        "color": 6
+      }
+    },
+    {
+      "id": "note--check",
+      "name": "Note: check",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2840,
+        -360
+      ],
+      "parameters": {
+        "content": "## 5. AI fact-check\nA second Gemini call checks the text against the real data: no invented names, no wrong or rounded-up numbers, not pushy, no links.\n**Fails?** One rewrite using the reason, then checked again. Still failing: safe standard message. If the check can't run, the text is kept and flagged for the human.",
+        "width": 1500,
+        "height": 400,
+        "color": 6
+      }
+    },
+    {
+      "id": "note--save",
+      "name": "Note: save",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        4380,
+        -360
+      ],
+      "parameters": {
+        "content": "## 6. Save for morning approval\nEach lead goes to the Leads tab as PENDING, ticked, with a check_note explaining what the AI check did.",
+        "width": 620,
+        "height": 300,
+        "color": 4
+      }
+    },
+    {
+      "id": "note--rejected",
+      "name": "Note: rejected",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2400,
+        60
+      ],
+      "parameters": {
+        "content": "## Rejected leads\nClosed, no US phone, invalid or landline numbers are written to the Rejected tab with the reason. This is normal, not an error.",
+        "width": 620,
+        "height": 300,
+        "color": 3
+      }
+    },
+    {
+      "id": "note--report",
+      "name": "Note: report",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        3060,
+        380
+      ],
+      "parameters": {
+        "content": "## 7. Nightly report\nWaits until everything above is finished, counts what happened, and writes the summary plus the approval link to the Log tab.",
+        "width": 840,
+        "height": 300,
+        "color": 4
       }
     }
   ],

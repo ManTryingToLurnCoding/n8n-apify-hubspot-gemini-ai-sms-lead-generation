@@ -63,6 +63,22 @@
           "name": "Google Sheets (service account n8n-sheets)"
         }
       }
+    },
+    {
+      "id": "note--errors",
+      "name": "Note: errors",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -160
+      ],
+      "parameters": {
+        "content": "## Error handler\nRuns whenever workflow 1 or 2 crashes (for example a service is down or a key stopped working). Writes which workflow, which step and the error message to the Log tab.",
+        "width": 620,
+        "height": 300,
+        "color": 3
+      }
     }
   ],
   "connections": {

@@ -293,6 +293,54 @@
           }
         }
       }
+    },
+    {
+      "id": "note--link",
+      "name": "Note: link",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -60
+      ],
+      "parameters": {
+        "content": "## 1. Approval link clicked\nReads the Leads tab and picks this batch's PENDING leads. Ticked ones get imported; unticked ones get skipped.",
+        "width": 620,
+        "height": 300,
+        "color": 7
+      }
+    },
+    {
+      "id": "note--import",
+      "name": "Note: import",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        620,
+        -260
+      ],
+      "parameters": {
+        "content": "## 2. Import into HubSpot\nOne call adds or updates all approved leads, keyed on the Google place ID, so a business never becomes two contacts. Each Sheet row is then marked IMPORTED (with the HubSpot ID), SKIPPED or FAILED (with the reason).",
+        "width": 1060,
+        "height": 400,
+        "color": 5
+      }
+    },
+    {
+      "id": "note--result",
+      "name": "Note: result",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1720,
+        140
+      ],
+      "parameters": {
+        "content": "## 3. Result page\nWaits for the import to finish, then shows the approver a short page (imported / skipped / failed) and writes the same line to the Log tab.",
+        "width": 1060,
+        "height": 300,
+        "color": 4
+      }
     }
   ],
   "connections": {
