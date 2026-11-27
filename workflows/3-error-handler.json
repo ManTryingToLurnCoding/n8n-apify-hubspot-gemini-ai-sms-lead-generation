@@ -1,0 +1,90 @@
+{
+  "name": "[LeadGen] 3 - Error Handler",
+  "nodes": [
+    {
+      "id": "when-a-workflow-fails",
+      "name": "When a workflow fails",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "format-error",
+      "name": "Format error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const e = $json.execution || {}, w = $json.workflow || {};\nreturn [{ json: {\n  timestamp: $now.toISO(), workflow: w.name || 'unknown', level: 'ERROR',\n  message: `Failed at node \"${e.lastNodeExecuted || '?'}\": ${e.error?.message || 'unknown error'}`,\n  execution_url: e.url || '' } }];"
+      }
+    },
+    {
+      "id": "write-to-log-tab",
+      "name": "Write to Log tab",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "authentication": "serviceAccount",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "1ixwYWvhY-jy7fep8CpQ-9h1B34JVn8R-XQQfA9-E-z8"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Log"
+        },
+        "options": {},
+        "operation": "append",
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": []
+        }
+      },
+      "credentials": {
+        "googleApi": {
+          "id": "CS7GSyH9Ut1hnIkH",
+          "name": "Google Sheets (service account n8n-sheets)"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "When a workflow fails": {
+      "main": [
+        [
+          {
+            "node": "Format error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format error": {
+      "main": [
+        [
+          {
+            "node": "Write to Log tab",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}
